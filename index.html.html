@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Progressive Collision – Team App (Firebase)</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    body { font-family: Arial, sans-serif; margin: 0; background: #f3f4f6; }
+    header { background: #111827; color: #fff; padding: 12px; font-size: 18px; }
+    .container { padding: 12px; }
+
+    button {
+      padding: 8px 10px;
+      background: #2563eb;
+      color: #fff;
+      border: none;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 13px;
+    }
+    button:hover { background: #1d4ed8; }
+
+    .top-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+
+    .jobs-list { margin-top: 8px; }
+    .job {
+      background: #fff;
+      padding: 10px;
+      margin-top: 6px;
+      border-radius: 6px;
+      border: 1px solid #e5e7eb;
+      cursor: pointer;
+      font-size: 13px;
+    }
+    .job:hover { background: #e8f0fe; }
+
+    .selected-job { background:#eff6ff; border-color:#2563eb; }
+
+    .section {
+      background:#fff;
+      padding:10px;
+      margin-top:10px;
+      border-radius:6px;
+      border:1px solid #e5e7eb;
+      font-size: 13px;
+    }
+    .section h3 { margin: 0 0 6px 0; font-size: 14px; }
+
+    input, select, textarea {
+      width: 100%;
+      padding: 6px 8px;
+      margin-top: 4px;
+      margin-bottom: 6px;
+      border-radius: 4px;
+      border: 1px solid #d1d5db;
+      font-size: 13px;
+    }
+    textarea { resize: vertical; min-height: 50px; }
+
+    .row { display: flex; gap: 8px; flex-wrap: wrap; }
+    .row > div { flex: 1; min-width: 140px; }
+
+    .small-label { font-size: 12px; color: #374151; margin-top: 4px; }
+
+    .operation-item {
+      display:flex;
+      align-items:flex-start;
+      gap:6px;
+      border-bottom:1px solid #f3f4f6;
+      padding:2px 0;
+      font-size: 12px;
+    }
+    .operation-item:last-child { border-bottom:none; }
+
+    .part-item {
+      display:flex;
+      gap:8px;
+      border-bottom:1px solid #f3f4f6;
+      padding:4px 0;
+      font-size: 12px;
+    }
+    .part-item:last-child { border-bottom:none; }
+
+    .thumb {
+      width:60px;
+      height:60px;
+      object-fit:cover;
+      border-radius:4px;
+      border:1px solid #e5e7eb;
+    }
+
+    .photos-grid img {
+      width:70px;
+      height:70px;
+      object-fit:cover;
+      border-radius:4px;
+      border:1px solid #e5e7eb;
+      margin:2px;
+    }
+
+    .tabs { display:flex; gap:6px; margin-top:8px; flex-wrap:wrap; }
+    .tab {
+      padding:4px 8px;
+      border-radius: 999px;
+      border:1px solid #d1d5db;
+      font-size: 12px;
+      cursor:pointer;
+      background:#f9fafb;
+    }
+    .tab.active {
+      background:#2563eb;
+      color:#fff;
+      border-color:#1d4ed8;
+    }
+
+    @media (min-width: 900px) {
+      .layout {
+        display: grid;
+        grid-template-columns: 280px 1fr;
+        gap: 12px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header>Progressive Collision – Team App (Firebase)</header>
+
+  <div class="container">
+    <div class="layout">
+      <!-- LEFT: Jobs list -->
+      <div>
+        <div class="top-bar">
+          <button onclick="newJob()">+ New Job</button>
+        </div>
+        <div id="jobsList" class="jobs-list"></div>
+      </div>
+
+      <!-- RIGHT: Job detail -->
+      <div id="jobDetail">
+        <div style="color:#6b7280; font-size:13px; margin-top:6px;">
+          Select a job on the left or click “New Job”.
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Firebase scripts -->
+  <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-app.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/8.10.1/firebase-database.js"></script>
+
+  <script>
+    // ========= 1. YOUR FIREBASE CONFIG (from your message) =========
+    const firebaseConfig = {
+      apiKey: "AIzaSyCdoso3_aVRh860XE01ma4kvuBmWHnmfs0",
+      authDomain: "lision-a5e3e.firebaseapp.com",
+      databaseURL: "https://lision-a5e3e-default-rtdb.firebaseio.com",
+      projectId: "lision-a5e3e",
+      storageBucket: "lision-a5e3e.firebasestorage.app",
+      messagingSenderId: "1096965645088",
+      appId: "1:1096965645088:web:977dfdff5db5c9887cad45"
+    };
+
+    firebase.initializeApp(firebaseConfig);
+    const db = firebase.database();
+
+    let selectedJobId = null;
+    let jobsCache = {}; // raw data from Firebase
+    let activeTab = "work"; // "work" | "parts" | "photos"
+
+    // Helper – read file to base64
+    function fileToDataURL(file, cb) {
+      if (!file) { cb(null); return; }
+      const reader = new FileReader();
+      reader.onload = e => cb(e.target.result);
+      reader.onerror = () => cb(null);
+      reader.readAsDataURL(file);
+    }
+
+    // ========= 2. LISTEN TO JOBS =========
+    db.ref("jobs").on("value", snap => {
+      jobsCache = snap.val() || {};
+      renderJobsList();
+      if (selectedJobId && jobsCache[selectedJobId]) {
+        renderJobDetail(selectedJobId, jobsCache[selectedJobId]);
+      } else if (selectedJobId && !jobsCache[selectedJobId]) {
+        selectedJobId = null;
+        document.getElementById("jobDetail").innerHTML =
+          '<div style="color:#6b7280; font-size:13px; margin-top:6px;">Select a job on the left or click “New Job”.</div>';
+      }
+    });
+
+    function renderJobsList() {
+      const list = document.getElementById("jobsList");
+      list.innerHTML = "";
+
+      const ids = Object.keys(jobsCache);
+      if (!ids.length) {
+        list.innerHTML = '<div style="color:#6b7280; font-size:13px;">No jobs yet.</div>';
+        return;
+      }
+
+      ids.forEach(id => {
+        const job = jobsCache[id];
+        const div = document.createElement("div");
+        div.className = "job" + (id === selectedJobId ? " selected-job" : "");
+        div.innerHTML = `
+          <strong>${job.vehicle || "No vehicle"}</strong><br />
+          Customer: ${job.customer || "Unknown"}<br />
+          <span style="font-size:12px; color:#4b5563;">Status: ${job.status || "In Repair"}</span>
+        `;
+        div.onclick = () => {
+          selectedJobId = id;
+          renderJobsList();
+          renderJobDetail(id, job);
+        };
+        list.appendChild(div);
+      });
+    }
+
+    // ========= 3. CREATE NEW JOB =========
+    function newJob() {
+      const vehicle = prompt("Enter Vehicle (Year Make Model):");
+      if (!vehicle) return;
+      const customer = prompt("Enter Customer Name:") || "Unknown";
+
+      const ref = db.ref("jobs").push();
+      const id = ref.key;
+      ref.set({
+        vehicle,
+        customer,
+        status: "In Repair",
+        operations: null,
+        parts: null,
+        photos: null
+      });
+      selectedJobId = id;
+    }
+
+    // ========= 4. RENDER JOB DETAIL =========
+    function renderJobDetail(id, job) {
+      const container = document.getElementById("jobDetail");
+      if (!job) {
+        container.innerHTML = '<div style="color:#6b7280; font-size:13px;">Job not found.</div>';
+        return;
+      }
+
+      const statusOptions = ["In Repair","In Prep","In Paint","In Assembly","Ready for Delivery"];
+
+      container.innerHTML = `
+        <div class="section">
+          <h3>Job Details</h3>
+          <div class="row">
+            <div>
+              <div class="small-label">Vehicle (Year / Make / Model)</div>
+              <input id="vehicleInput" value="${job.vehicle || ""}">
+            </div>
+            <div>
+              <div class="small-label">Customer Name</div>
+              <input id="customerInput" value="${job.customer || ""}">
+            </div>
+          </div>
+          <div class="row">
+            <div>
+              <div class="small-label">Status</div>
+              <select id="statusInput">
+                ${statusOptions.map(s => `<option ${job.status === s ? "selected" : ""}>${s}</option>`).join("")}
+              </select>
+            </div>
+          </div>
+          <button onclick="saveJob('${id}')">Save Job</button>
+        </div>
+
+        <div class="section">
+          <div class="tabs">
+            <div class="tab ${activeTab === "work" ? "active" : ""}" onclick="setTab('work')">Work Order</div>
+            <div class="tab ${activeTab === "parts" ? "active" : ""}" onclick="setTab('parts')">Additional Parts</div>
+            <div class="tab ${activeTab === "photos" ? "active" : ""}" onclick="setTab('photos')">Photos</div>
+          </div>
+          <div id="tabContent"></div>
+        </div>
+      `;
+
+      renderTabContent(id);
+    }
+
+    function setTab(tab) {
+      activeTab = tab;
+      if (selectedJobId && jobsCache[selectedJobId]) {
+        renderJobDetail(selectedJobId, jobsCache[selectedJobId]);
+      }
+    }
+
+    function renderTabContent(jobId) {
+      const job = jobsCache[jobId];
+      const tabContent = document.getElementById("tabContent");
+      if (!tabContent) return;
+
+      if (activeTab === "work") {
+        renderWorkTab(jobId, job, tabContent);
+      } else if (activeTab === "parts") {
+        renderPartsTab(jobId, job, tabContent);
+      } else if (activeTab === "photos") {
+        renderPhotosTab(jobId, job, tabContent);
+      }
+    }
+
+    // ========= 5. SAVE JOB HEADER =========
+    function saveJob(id) {
+      db.ref("jobs/" + id).update({
+        vehicle: document.getElementById("vehicleInput").value,
+        customer: document.getElementById("customerInput").value,
+        status: document.getElementById("statusInput").value
+      });
+      alert("Job saved.");
+    }
+
+    // ========= 6. WORK ORDER TAB =========
+    function renderWorkTab(jobId, job, container) {
+      const opsMap = job.operations || {};
+      const ops = Object.keys(opsMap).map(opId => ({ id: opId, ...opsMap[opId] }));
+
+      let html = `
+        <h3>Work Order</h3>
+        <div id="operationsList">
+      `;
+      if (!ops.length) {
+        html += `<div style="color:#6b7280; font-size:12px;">No operations yet.</div>`;
+      } else {
+        ops.forEach(op => {
+          html += `
+            <div class="operation-item">
+              <input type="checkbox" ${op.done ? "checked" : ""} onchange="toggleOpDone('${jobId}','${op.id}', this.checked)">
+              <div>
+                <div>${op.description || ""}</div>
+                <div style="font-size:11px; color:#6b7280;">
+                  ${op.panel || "-"} • ${op.side || "-"} • ${op.type || "-"}
+                </div>
+              </div>
+            </div>
+          `;
+        });
+      }
+      html += `</div>
+        <div style="margin-top:8px; border-top:1px solid #e5e7eb; padding-top:6px;">
+          <div class="small-label">Add Operation</div>
+          <input id="opDesc" placeholder="e.g. Repair LF fender">
+          <div class="row">
+            <div>
+              <div class="small-label">Panel</div>
+              <input id="opPanel" placeholder="Fender, bumper, door...">
+            </div>
+            <div>
+              <div class="small-label">Side</div>
+              <input id="opSide" placeholder="LF, RF, LR, RR...">
+            </div>
+          </div>
+          <div class="row">
+            <div>
+              <div class="small-label">Type</div>
+              <input id="opType" placeholder="Repair, Replace, Polish...">
+            </div>
+          </div>
+          <button onclick="addOperation('${jobId}')">+ Add Operation</button>
+        </div>
+      `;
+      container.innerHTML = html;
+    }
+
+    function addOperation(jobId) {
+      const desc = document.getElementById("opDesc").value.trim();
+      const panel = document.getElementById("opPanel").value.trim();
+      const side = document.getElementById("opSide").value.trim();
+      const type = document.getElementById("opType").value.trim();
+
+      if (!desc) {
+        alert("Please enter operation description.");
+        return;
+      }
+
+      db.ref("jobs/" + jobId + "/operations").push({
+        description: desc,
+        panel,
+        side,
+        type,
+        done: false
+      });
+
+      document.getElementById("opDesc").value = "";
+      document.getElementById("opPanel").value = "";
+      document.getElementById("opSide").value = "";
+      document.getElementById("opType").value = "";
+    }
+
+    function toggleOpDone(jobId, opId, checked) {
+      db.ref("jobs/" + jobId + "/operations/" + opId + "/done").set(checked);
+    }
+
+    // ========= 7. ADDITIONAL PARTS TAB =========
+    function renderPartsTab(jobId, job, container) {
+      const partsMap = job.parts || {};
+      const parts = Object.keys(partsMap).map(partId => ({ id: partId, ...partsMap[partId] }));
+
+      let html = `
+        <h3>Additional Parts</h3>
+        <div id="partsList">
+      `;
+      if (!parts.length) {
+        html += `<div style="color:#6b7280; font-size:12px;">No additional parts yet.</div>`;
+      } else {
+        parts.forEach(p => {
+          html += `
+            <div class="part-item">
+              ${p.image ? `<img src="${p.image}" class="thumb">` : ""}
+              <div>
+                <div><strong>${p.description || "No description"}</strong></div>
+                <div style="font-size:11px; color:#4b5563;">${p.comment || ""}</div>
+              </div>
+            </div>
+          `;
+        });
+      }
+      html += `</div>
+        <div style="margin-top:8px; border-top:1px solid #e5e7eb; padding-top:6px;">
+          <div class="small-label">Add Part</div>
+          <input id="partDesc" placeholder="e.g. Reinforcement bar">
+          <div class="small-label">Comment</div>
+          <textarea id="partComment" placeholder="Reason / notes..."></textarea>
+          <div class="small-label">Photo (optional)</div>
+          <input type="file" id="partImage" accept="image/*">
+          <button onclick="addPart('${jobId}')">+ Add Part</button>
+        </div>
+      `;
+      container.innerHTML = html;
+    }
+
+    function addPart(jobId) {
+      const desc = document.getElementById("partDesc").value.trim();
+      const comment = document.getElementById("partComment").value.trim();
+      const fileInput = document.getElementById("partImage");
+      const file = fileInput.files[0];
+
+      if (!desc) {
+        alert("Please enter part description.");
+        return;
+      }
+
+      if (!file) {
+        // no image, just save text
+        db.ref("jobs/" + jobId + "/parts").push({
+          description: desc,
+          comment,
+          image: null
+        });
+        document.getElementById("partDesc").value = "";
+        document.getElementById("partComment").value = "";
+        fileInput.value = "";
+        return;
+      }
+
+      fileToDataURL(file, dataUrl => {
+        db.ref("jobs/" + jobId + "/parts").push({
+          description: desc,
+          comment,
+          image: dataUrl
+        });
+        document.getElementById("partDesc").value = "";
+        document.getElementById("partComment").value = "";
+        fileInput.value = "";
+      });
+    }
+
+    // ========= 8. PHOTOS TAB =========
+    // Shows: photos from "photos" + images from parts
+    function renderPhotosTab(jobId, job, container) {
+      const photosMap = job.photos || {};
+      const photos = Object.keys(photosMap).map(photoId => ({ id: photoId, ...photosMap[photoId] }));
+
+      const partsMap = job.parts || {};
+      const parts = Object.keys(partsMap).map(partId => ({ id: partId, ...partsMap[partId] }));
+
+      const combined = [];
+
+      photos.forEach(ph => {
+        if (ph.image) combined.push({ src: ph.image, note: ph.note || "" });
+      });
+      parts.forEach(p => {
+        if (p.image) combined.push({ src: p.image, note: p.description || "" });
+      });
+
+      let html = `
+        <h3>Photos</h3>
+        <div class="photos-grid" id="photosGrid">
+      `;
+      if (!combined.length) {
+        html += `<div style="color:#6b7280; font-size:12px;">No photos yet.</div>`;
+      } else {
+        combined.forEach(img => {
+          html += `<img src="${img.src}" title="${img.note || ""}">`;
+        });
+      }
+      html += `</div>
+        <div style="margin-top:8px; border-top:1px solid #e5e7eb; padding-top:6px;">
+          <div class="small-label">Add Extra Photo</div>
+          <input type="file" id="photoFile" accept="image/*">
+          <div class="small-label">Note (optional)</div>
+          <input id="photoNote" placeholder="Before / during / after">
+          <button onclick="addPhoto('${jobId}')">+ Add Photo</button>
+        </div>
+      `;
+      container.innerHTML = html;
+    }
+
+    function addPhoto(jobId) {
+      const fileInput = document.getElementById("photoFile");
+      const file = fileInput.files[0];
+      const note = document.getElementById("photoNote").value.trim();
+
+      if (!file) {
+        alert("Please choose a photo.");
+        return;
+      }
+
+      fileToDataURL(file, dataUrl => {
+        db.ref("jobs/" + jobId + "/photos").push({
+          image: dataUrl,
+          note
+        });
+        fileInput.value = "";
+        document.getElementById("photoNote").value = "";
+      });
+    }
+  </script>
+</body>
+</html>
